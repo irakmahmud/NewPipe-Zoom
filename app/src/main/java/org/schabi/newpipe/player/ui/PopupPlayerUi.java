@@ -1,6 +1,6 @@
 package org.schabi.newpipe.player.ui;
 
-import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
 import static org.schabi.newpipe.MainActivity.DEBUG;
 import static org.schabi.newpipe.player.helper.PlayerHelper.getMinimumVideoHeight;
 
@@ -172,11 +172,14 @@ public final class PopupPlayerUi extends VideoPlayerUi {
         binding.queueButton.setVisibility(View.GONE);
         binding.segmentsButton.setVisibility(View.GONE);
         binding.moreOptionsButton.setVisibility(View.GONE);
-        binding.topControls.setOrientation(LinearLayout.HORIZONTAL);
-        binding.primaryControls.getLayoutParams().width = WRAP_CONTENT;
+        binding.topControls.setOrientation(LinearLayout.VERTICAL);
+        binding.primaryControls.getLayoutParams().width = MATCH_PARENT;
+        binding.secondaryControls.getLayoutParams().width = MATCH_PARENT;
         binding.secondaryControls.setAlpha(1.0f);
         binding.secondaryControls.setVisibility(View.VISIBLE);
         binding.secondaryControls.setTranslationY(0);
+        binding.qualityTextView.setVisibility(View.VISIBLE);
+        binding.playbackSpeed.setVisibility(View.VISIBLE);
         binding.share.setVisibility(View.GONE);
         binding.playWithKodi.setVisibility(View.GONE);
         binding.openInBrowser.setVisibility(View.GONE);
