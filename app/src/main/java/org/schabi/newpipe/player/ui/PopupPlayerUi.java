@@ -74,8 +74,11 @@ public final class PopupPlayerUi extends VideoPlayerUi {
     // Popup player window manager
     //////////////////////////////////////////////////////////////////////////*/
 
+    private static final int MAX_POPUP_WIDTH_MULTIPLIER = 5;
+
     public static final int IDLE_WINDOW_FLAGS = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-            | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM;
+            | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
     public static final int ONGOING_PLAYBACK_WINDOW_FLAGS = IDLE_WINDOW_FLAGS
             | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
 
@@ -260,10 +263,23 @@ public final class PopupPlayerUi extends VideoPlayerUi {
             return;
         }
 
-        popupLayoutParams.x = MathUtils.clamp(popupLayoutParams.x, 0, screenWidth
-                - popupLayoutParams.width);
-        popupLayoutParams.y = MathUtils.clamp(popupLayoutParams.y, 0, screenHeight
-                - popupLayoutParams.height);
+        // Allow dragging popup partially off all 4 screen edges (essential for oversized window
+        // zoom), while keeping a small grabbable strip on-screen so it can never be lost.
+        final int minVisibleX = Math.min(popupLayoutParams.width,
+                Math.min(Math.max(1, screenWidth / 2), DeviceUtils.dpToPx(64, context)));
+        final int minVisibleY = Math.min(popupLayoutParams.height,
+                Math.min(Math.max(1, screenHeight / 2), DeviceUtils.dpToPx(56, context)));
+        final int minX = minVisibleX - popupLayoutParams.width;
+        final int maxX = screenWidth - minVisibleX;
+        final int minY = minVisibleY - popupLayoutParams.height;
+        final int maxY = screenHeight - minVisibleY;
+
+        popupLayoutParams.x = MathUtils.clamp(popupLayoutParams.x, minX, maxX);
+        popupLayoutParams.y = MathUtils.clamp(popupLayoutParams.y, minY, maxY);
+    }
+
+    public int getMaxPopupWidth() {
+        return Math.max(screenWidth * MAX_POPUP_WIDTH_MULTIPLIER, screenWidth);
     }
 
     public void updateScreenSize() {
@@ -302,8 +318,8 @@ public final class PopupPlayerUi extends VideoPlayerUi {
         }
 
         final float minimumWidth = context.getResources().getDimension(R.dimen.popup_minimum_width);
-        final int actualWidth = MathUtils.clamp(width, (int) minimumWidth, screenWidth);
-        final int actualHeight = (int) getMinimumVideoHeight(width);
+        final int actualWidth = MathUtils.clamp(width, (int) minimumWidth, getMaxPopupWidth());
+        final int actualHeight = (int) getMinimumVideoHeight(actualWidth);
         if (DEBUG) {
             Log.d(TAG, "updatePopupSize() updated values:"
                     + "  width = [" + actualWidth + "], height = [" + actualHeight + "]");

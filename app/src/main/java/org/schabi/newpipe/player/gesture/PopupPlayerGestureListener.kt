@@ -8,10 +8,12 @@ import androidx.core.view.isVisible
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
-import kotlin.math.min
+import kotlin.math.roundToInt
 import org.schabi.newpipe.MainActivity
+import org.schabi.newpipe.R
 import org.schabi.newpipe.ktx.AnimationType
 import org.schabi.newpipe.ktx.animate
+import org.schabi.newpipe.player.helper.PlayerHelper.getMinimumVideoHeight
 import org.schabi.newpipe.player.ui.PopupPlayerUi
 
 class PopupPlayerGestureListener(
@@ -24,46 +26,51 @@ class PopupPlayerGestureListener(
     private var initialPopupX: Int = -1
     private var initialPopupY: Int = -1
     private var isResizing = false
-    private var isVideoPinching = false
+    private var pinchStartedMoving = false
 
-    // initial coordinates and distance between fingers
+    // Pinch snapshot at 2-finger down (keeps finger focal point anchored with zero drift)
     private var initPointerDistance = -1.0
     private var initFirstPointerX = -1f
     private var initFirstPointerY = -1f
     private var initSecPointerX = -1f
     private var initSecPointerY = -1f
+    private var pinchStartWidth = 0.0
+    private var pinchStartHeight = 0.0
+    private var pinchStartFocusX = 0.0
+    private var pinchStartFocusY = 0.0
+    private var pinchStartScreenFocusX = 0.0
+    private var pinchStartScreenFocusY = 0.0
 
     override fun onTouch(v: View, event: MotionEvent): Boolean {
         val action = event.actionMasked
-        if (event.pointerCount < 2 && !isVideoPinching && !isResizing) {
+        if (event.pointerCount < 2 && !isResizing) {
             super.onTouch(v, event)
         }
-        if (event.pointerCount == 2 && !isMoving && !isPanning && !isResizing && !isVideoPinching) {
+        if (event.pointerCount == 2 && !isMoving && !isPanning && !isResizing) {
             if (DEBUG) {
-                Log.d(TAG, "onTouch() 2 finger pointer detected, enabling zoom/resizing.")
+                Log.d(TAG, "onTouch() 2 finger pointer detected, enabling window zoom/resizing.")
             }
             onPopupResizingStart()
+            playerUi.updateScreenSize()
 
-            // record coordinates of fingers
             initFirstPointerX = event.getX(0)
             initFirstPointerY = event.getY(0)
             initSecPointerX = event.getX(1)
             initSecPointerY = event.getY(1)
-            // record distance between fingers
             initPointerDistance = hypot(
                 initFirstPointerX - initSecPointerX.toDouble(),
                 initFirstPointerY - initSecPointerY.toDouble()
             )
-
-            if (playerUi.isVideoZoomed) {
-                isVideoPinching = true
-            } else {
-                isResizing = true
-            }
+            pinchStartWidth = playerUi.popupLayoutParams.width.toDouble()
+            pinchStartHeight = playerUi.popupLayoutParams.height.toDouble()
+            pinchStartFocusX = (initFirstPointerX + initSecPointerX) / 2.0
+            pinchStartFocusY = (initFirstPointerY + initSecPointerY) / 2.0
+            pinchStartScreenFocusX = playerUi.popupLayoutParams.x + pinchStartFocusX
+            pinchStartScreenFocusY = playerUi.popupLayoutParams.y + pinchStartFocusY
+            pinchStartedMoving = false
+            isResizing = true
         }
-        if (action == MotionEvent.ACTION_MOVE && !isMoving && !isPanning &&
-            (isResizing || isVideoPinching)
-        ) {
+        if (action == MotionEvent.ACTION_MOVE && !isMoving && !isPanning && isResizing) {
             if (DEBUG) {
                 Log.d(
                     TAG,
@@ -73,19 +80,14 @@ class PopupPlayerGestureListener(
             }
             return handleMultiDrag(event)
         }
-        if (action == MotionEvent.ACTION_POINTER_UP && event.pointerCount <= 2 &&
-            (isResizing || isVideoPinching)
-        ) {
-            val wasResizing = isResizing
+        if (action == MotionEvent.ACTION_POINTER_UP && event.pointerCount <= 2 && isResizing) {
             isResizing = false
-            isVideoPinching = false
+            isPanning = false
             resetPinchState()
-            if (wasResizing) {
-                onPopupResizingEnd()
-                player.changeState(player.currentState)
-                if (!playerUi.isPopupClosing) {
-                    playerUi.savePopupPositionAndSizeToPrefs()
-                }
+            onPopupResizingEnd()
+            player.changeState(player.currentState)
+            if (!playerUi.isPopupClosing) {
+                playerUi.savePopupPositionAndSizeToPrefs()
             }
             return true
         }
@@ -103,7 +105,6 @@ class PopupPlayerGestureListener(
             isMoving = false
             isPanning = false
             isResizing = false
-            isVideoPinching = false
             resetPinchState()
 
             if (wasMoving) {
@@ -130,6 +131,9 @@ class PopupPlayerGestureListener(
         initFirstPointerY = -1f
         initSecPointerX = -1f
         initSecPointerY = -1f
+        pinchStartWidth = 0.0
+        pinchStartHeight = 0.0
+        pinchStartedMoving = false
     }
 
     override fun onScrollEnd(event: MotionEvent) {
@@ -143,59 +147,51 @@ class PopupPlayerGestureListener(
     }
 
     private fun handleMultiDrag(event: MotionEvent): Boolean {
-        if (initPointerDistance == -1.0 || event.pointerCount != 2) {
+        if (initPointerDistance <= 0.0 || pinchStartWidth <= 0.0 || event.pointerCount != 2) {
             return false
         }
 
-        // get the movements of the fingers
-        val firstPointerMove = hypot(
-            event.getX(0) - initFirstPointerX.toDouble(),
-            event.getY(0) - initFirstPointerY.toDouble()
-        )
-        val secPointerMove = hypot(
-            event.getX(1) - initSecPointerX.toDouble(),
-            event.getY(1) - initSecPointerY.toDouble()
-        )
-
-        // minimum threshold beyond which pinch gesture will work
-        val minimumMove = ViewConfiguration.get(player.context).scaledTouchSlop
-        if (max(firstPointerMove, secPointerMove) <= minimumMove) {
-            return false
+        if (!pinchStartedMoving) {
+            val firstPointerMove = hypot(
+                event.getX(0) - initFirstPointerX.toDouble(),
+                event.getY(0) - initFirstPointerY.toDouble()
+            )
+            val secPointerMove = hypot(
+                event.getX(1) - initSecPointerX.toDouble(),
+                event.getY(1) - initSecPointerY.toDouble()
+            )
+            val minimumMove = ViewConfiguration.get(player.context).scaledTouchSlop
+            if (max(firstPointerMove, secPointerMove) <= minimumMove) {
+                return false
+            }
+            pinchStartedMoving = true
         }
 
-        // calculate current distance between the pointers
         val currentPointerDistance = hypot(
             event.getX(0) - event.getX(1).toDouble(),
             event.getY(0) - event.getY(1).toDouble()
         )
-        if (initPointerDistance <= 0.0) {
-            initPointerDistance = currentPointerDistance
+        if (currentPointerDistance <= 0.0) {
             return false
-        }
-        val ratio = currentPointerDistance / initPointerDistance
-        initPointerDistance = currentPointerDistance
-
-        if (isVideoPinching) {
-            playerUi.setVideoZoom((playerUi.videoZoom * ratio).toFloat())
-            return true
         }
 
         playerUi.updateScreenSize()
-        val popupWidth = playerUi.popupLayoutParams.width.toDouble()
-        val newWidth = popupWidth * ratio
+        val minWidth = player.context.resources.getDimensionPixelSize(R.dimen.popup_minimum_width)
+        val maxWidth = playerUi.maxPopupWidth
+        val scale = currentPointerDistance / initPointerDistance
+        val newWidth = (pinchStartWidth * scale).roundToInt().coerceIn(minWidth, maxWidth)
+        val widthRatio = newWidth.toDouble() / pinchStartWidth
+        val newHeight = getMinimumVideoHeight(newWidth.toFloat()).toDouble()
+        val heightRatio = if (pinchStartHeight > 0.0) newHeight / pinchStartHeight else widthRatio
 
-        // When popup is already full width and user pinches outward, zoom straight into the video
-        if (popupWidth >= playerUi.screenWidth - 12 && ratio > 1.0) {
-            isResizing = false
-            isVideoPinching = true
-            playerUi.setVideoZoom((playerUi.videoZoom * ratio).toFloat())
-            return true
-        }
+        // Keep the spot between the two fingers anchored on screen as the window expands past edges
+        playerUi.popupLayoutParams.x =
+            (pinchStartScreenFocusX - pinchStartFocusX * widthRatio).roundToInt()
+        playerUi.popupLayoutParams.y =
+            (pinchStartScreenFocusY - pinchStartFocusY * heightRatio).roundToInt()
 
-        // change co-ordinates of popup so the center stays at the same position
-        playerUi.popupLayoutParams.x += ((popupWidth - newWidth) / 2.0).toInt()
         playerUi.checkPopupPositionBounds()
-        playerUi.changePopupSize(min(playerUi.screenWidth.toDouble(), newWidth).toInt())
+        playerUi.changePopupSize(newWidth)
         return true
     }
 
@@ -216,12 +212,21 @@ class PopupPlayerGestureListener(
     }
 
     override fun onLongPress(e: MotionEvent) {
-        if (playerUi.isVideoZoomed || isVideoPinching) {
-            return
-        }
         playerUi.updateScreenSize()
-        playerUi.checkPopupPositionBounds()
-        playerUi.changePopupSize(playerUi.screenWidth)
+        // Reset an oversized popup window back to full screen width (or expand a small one)
+        if (playerUi.popupLayoutParams.width > playerUi.screenWidth) {
+            val targetWidth = playerUi.screenWidth
+            val targetHeight = getMinimumVideoHeight(targetWidth.toFloat()).toInt()
+            playerUi.popupLayoutParams.x = 0
+            playerUi.popupLayoutParams.y =
+                ((playerUi.screenHeight - targetHeight) / 4).coerceAtLeast(0)
+            playerUi.changePopupSize(targetWidth)
+        } else {
+            playerUi.popupLayoutParams.x = 0
+            playerUi.checkPopupPositionBounds()
+            playerUi.changePopupSize(playerUi.screenWidth)
+        }
+        playerUi.savePopupPositionAndSizeToPrefs()
     }
 
     override fun onFling(
@@ -230,7 +235,10 @@ class PopupPlayerGestureListener(
         velocityX: Float,
         velocityY: Float
     ): Boolean {
-        if (playerUi.isVideoZoomed || isPanning || isVideoPinching) {
+        // Never fling an oversized or inner-zoomed window wildly off-screen
+        if (playerUi.isVideoZoomed || isPanning ||
+            playerUi.popupLayoutParams.width > playerUi.screenWidth
+        ) {
             return false
         }
         return if (player.popupPlayerSelected()) {
@@ -254,8 +262,6 @@ class PopupPlayerGestureListener(
     }
 
     override fun onDownNotDoubleTapping(e: MotionEvent): Boolean {
-        // Fix popup position when the user touch it, it may have the wrong one
-        // because the soft input is visible (the draggable area is currently resized).
         playerUi.updateScreenSize()
         playerUi.checkPopupPositionBounds()
         playerUi.popupLayoutParams.let {
@@ -287,14 +293,12 @@ class PopupPlayerGestureListener(
         distanceX: Float,
         distanceY: Float
     ): Boolean {
-        if (initialEvent == null) {
+        if (initialEvent == null || isResizing) {
             return false
         }
 
-        if (isResizing || isVideoPinching) {
-            return false
-        }
-
+        // If user explicitly turned on inner video zoom (+/- buttons), pan inside the video.
+        // At default inner 1x zoom, 1-finger drag freely moves the popup window (even off-edge).
         if (playerUi.isVideoZoomed) {
             isPanning = true
             playerUi.panVideoBy(-distanceX, -distanceY)
@@ -307,25 +311,14 @@ class PopupPlayerGestureListener(
 
         isMoving = true
 
-        val diffX = (movingEvent.rawX - initialEvent.rawX)
-        val posX = (initialPopupX + diffX).coerceIn(
-            0f,
-            (playerUi.screenWidth - playerUi.popupLayoutParams.width).toFloat()
-                .coerceAtLeast(0f)
-        )
-        val diffY = (movingEvent.rawY - initialEvent.rawY)
-        val posY = (initialPopupY + diffY).coerceIn(
-            0f,
-            (playerUi.screenHeight - playerUi.popupLayoutParams.height).toFloat()
-                .coerceAtLeast(0f)
-        )
+        val diffX = movingEvent.rawX - initialEvent.rawX
+        val diffY = movingEvent.rawY - initialEvent.rawY
 
-        playerUi.popupLayoutParams.x = posX.toInt()
-        playerUi.popupLayoutParams.y = posY.toInt()
+        playerUi.popupLayoutParams.x = (initialPopupX + diffX).roundToInt()
+        playerUi.popupLayoutParams.y = (initialPopupY + diffY).roundToInt()
+        playerUi.checkPopupPositionBounds()
 
-        // -- Determine if the ClosingOverlayView (red X) has to be shown or hidden --
         val showClosingOverlayView: Boolean = playerUi.isInsideClosingRadius(movingEvent)
-        // Check if a view is in expected state and if not animate it into the correct state
         if (binding.closingOverlay.isVisible != showClosingOverlayView) {
             binding.closingOverlay.animate(showClosingOverlayView, 200)
         }
