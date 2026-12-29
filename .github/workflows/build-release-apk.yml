@@ -1,0 +1,35 @@
+name: "Build NewPipe Zoom APK"
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'gradle'
+
+      - name: "Build signed NewPipe Zoom APK"
+        run: ./gradlew assembleRelease -DpackageSuffix=.zoom -DversionNameSuffix=-zoom -DuseDebugSigning=true --stacktrace
+
+      - name: "Rename APK"
+        run: |
+          VERSION_NAME="$(jq -r ".elements[0].versionName" "app/build/outputs/apk/release/output-metadata.json")"
+          echo "Version name: $VERSION_NAME" >> "$GITHUB_STEP_SUMMARY"
+          echo "Package suffix: .zoom (org.schabi.newpipe.zoom)" >> "$GITHUB_STEP_SUMMARY"
+          mv app/build/outputs/apk/release/*.apk "app/build/outputs/apk/release/NewPipe_Zoom_v${VERSION_NAME}.apk"
+          ls -lh app/build/outputs/apk/release/
+
+      - name: "Upload APK artifact"
+        uses: actions/upload-artifact@v7
+        with:
+          name: NewPipe_Zoom
+          path: app/build/outputs/apk/release/*.apk
