@@ -27,6 +27,7 @@ import android.view.animation.AnticipateInterpolator;
 import android.widget.LinearLayout;
 
 import androidx.annotation.NonNull;
+import androidx.appcompat.view.ContextThemeWrapper;
 import androidx.core.content.ContextCompat;
 import androidx.core.math.MathUtils;
 
@@ -462,6 +463,11 @@ public final class PopupPlayerUi extends VideoPlayerUi {
     protected void onPlaybackSpeedClicked() {
         playbackSpeedPopupMenu.show();
         isSomePopupMenuVisible = true;
+    }
+
+    @Override
+    protected void showCustomZoomDialog() {
+        showCustomZoomDialogOn(new ContextThemeWrapper(context, R.style.DarkDialogTheme), true);
     }
     //endregion
 

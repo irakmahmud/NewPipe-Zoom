@@ -993,6 +993,11 @@ public final class MainPlayerUi extends VideoPlayerUi implements View.OnLayoutCh
                 .map(AppCompatActivity.class::cast);
     }
 
+    @Override
+    protected void showCustomZoomDialog() {
+        getParentActivity().ifPresent(activity -> showCustomZoomDialogOn(activity, false));
+    }
+
     public boolean isLandscape() {
         // DisplayMetrics from activity context knows about MultiWindow feature
         // while DisplayMetrics from app context doesn't

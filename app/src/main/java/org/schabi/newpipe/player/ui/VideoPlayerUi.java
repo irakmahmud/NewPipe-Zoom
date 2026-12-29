@@ -16,6 +16,7 @@ import static org.schabi.newpipe.player.helper.PlayerHelper.getTimeString;
 import static org.schabi.newpipe.player.helper.PlayerHelper.nextResizeModeAndSaveToPrefs;
 import static org.schabi.newpipe.player.helper.PlayerHelper.retrieveSeekDurationFromPreferences;
 
+import android.content.Context;
 import android.content.Intent;
 import android.content.res.Resources;
 import android.graphics.Bitmap;
@@ -25,6 +26,7 @@ import android.graphics.PorterDuffColorFilter;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputType;
 import android.util.Log;
 import android.view.GestureDetector;
 import android.view.HapticFeedbackConstants;
@@ -33,12 +35,17 @@ import android.view.KeyEvent;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.RelativeLayout;
 import android.widget.SeekBar;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.content.res.AppCompatResources;
 import androidx.appcompat.view.ContextThemeWrapper;
 import androidx.appcompat.widget.AppCompatImageButton;
@@ -222,7 +229,7 @@ public abstract class VideoPlayerUi extends PlayerUi implements SeekBar.OnSeekBa
         binding.resizeTextView.setOnClickListener(makeOnClickListener(this::onResizeClicked));
         binding.zoomOutButton.setOnClickListener(makeOnClickListener(() -> stepVideoZoom(false)));
         binding.zoomInButton.setOnClickListener(makeOnClickListener(() -> stepVideoZoom(true)));
-        binding.zoomTextView.setOnClickListener(makeOnClickListener(this::resetVideoZoom));
+        binding.zoomTextView.setOnClickListener(makeOnClickListener(this::showCustomZoomDialog));
         binding.playbackLiveSync.setOnClickListener(makeOnClickListener(player::seekToDefault));
 
         playerGestureListener = buildGestureListener();
@@ -1655,9 +1662,69 @@ public abstract class VideoPlayerUi extends PlayerUi implements SeekBar.OnSeekBa
 
     private void stepVideoZoom(final boolean zoomIn) {
         final float current = getVideoZoom();
-        final float step = (zoomIn ? current >= 3.0f : current > 3.0f) ? 1.0f : 0.5f;
+        final float step;
+        if (zoomIn ? current < 2.0f : current <= 2.0f) {
+            step = 0.1f;
+        } else if (zoomIn ? current < 4.0f : current <= 4.0f) {
+            step = 0.25f;
+        } else {
+            step = 0.5f;
+        }
         final float next = zoomIn ? current + step : current - step;
-        setVideoZoom(next);
+        setVideoZoom(Math.round(next * 100.0f) / 100.0f);
+    }
+
+    protected void showCustomZoomDialog() {
+        showCustomZoomDialogOn(new ContextThemeWrapper(context, R.style.DarkDialogTheme), false);
+    }
+
+    protected final void showCustomZoomDialogOn(@NonNull final Context dialogContext,
+                                                final boolean asOverlay) {
+        final EditText input = new EditText(dialogContext);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        final String currentText = formatZoomNumber(getVideoZoom());
+        input.setText(currentText);
+        input.setHint("1.0 - 8.0");
+        input.setSelectAllOnFocus(true);
+        final int pad = DeviceUtils.dpToPx(20, dialogContext);
+        input.setPadding(pad, pad / 2, pad, pad / 2);
+
+        final AlertDialog dialog = new AlertDialog.Builder(dialogContext)
+                .setTitle("Custom Zoom (1.0 - 8.0)")
+                .setView(input)
+                .setNeutralButton("Reset 1x", (d, w) -> resetVideoZoom())
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton("Apply", (d, w) -> {
+                    final String raw = input.getText().toString().trim().replace(',', '.');
+                    try {
+                        final float val = Float.parseFloat(raw);
+                        setVideoZoom(val);
+                    } catch (final NumberFormatException e) {
+                        Toast.makeText(context, "Enter a number between 1.0 and 8.0",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                })
+                .create();
+
+        final Window window = dialog.getWindow();
+        if (window != null) {
+            if (asOverlay) {
+                window.setType(PopupPlayerUi.popupLayoutParamType());
+            }
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        }
+        dialog.show();
+        input.requestFocus();
+    }
+
+    private String formatZoomNumber(final float z) {
+        if (Math.abs(z - Math.round(z)) < 0.01f) {
+            return String.valueOf(Math.round(z));
+        } else if (Math.abs(z * 10.0f - Math.round(z * 10.0f)) < 0.05f) {
+            return String.format(Locale.US, "%.1f", z);
+        } else {
+            return String.format(Locale.US, "%.2f", z);
+        }
     }
 
     private void updateZoomLabel() {
@@ -1666,10 +1733,7 @@ public abstract class VideoPlayerUi extends PlayerUi implements SeekBar.OnSeekBa
         }
         final float z = binding.surfaceView.getZoomFactor();
         final boolean zoomed = z > 1.01f;
-        final String label = Math.abs(z - Math.round(z)) < 0.05f
-                ? Math.round(z) + "x"
-                : String.format(Locale.US, "%.1fx", z);
-        binding.zoomTextView.setText(label);
+        binding.zoomTextView.setText(formatZoomNumber(z) + "x");
         binding.zoomTextView.setTextColor(zoomed ? Color.rgb(255, 183, 77) : Color.WHITE);
     }
 
